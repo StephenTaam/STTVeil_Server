@@ -1,0 +1,59 @@
+STTVeil 0.9.0 Final Test Report
+================================
+
+Release source directory:
+  /mnt/data/STTVeil_v0.9.0_release
+
+Build environment:
+  Linux x86_64
+  GNU C++ 14.2.0
+  CMake 3.31.6
+  OpenSSL 3.5.5
+  MariaDB Connector/C 3.4.9
+
+Final clean-source Release validation:
+  Configure: PASS
+  Compile: PASS
+  CTest: 11/11 PASS
+
+CTest cases:
+  1. sttveil_core_tests                    PASS
+  2. jsoncpp_compat_tests                  PASS
+  3. group_lifecycle_static_check          PASS
+  4. reliability_security_static_check     PASS
+  5. v090_security_static_check            PASS
+  6. sttnet_concurrency_tests              PASS
+  7. sttnet_signal_tests                   PASS
+  8. sttnet_http_parser_tests              PASS
+  9. sttnet_websocket_tests                PASS
+ 10. sttnet_file_tests                     PASS
+ 11. sttnet_protocol_interop_tests         PASS
+
+Sanitizer validation from the v0.9.0 working source:
+  ASan + UBSan build: PASS
+  CTest under ASan/UBSan: 11/11 PASS
+  Leak detection: enabled
+  Halt on ASan/UBSan error: enabled
+
+Client validation from the final release directory:
+  node --check app.js                      PASS
+  node --check resources/signup.js         PASS
+  tests/static_security_check.py            PASS
+  tests/e2ee_protocol_test.mjs              PASS
+
+Release hygiene:
+  Real database configuration: NOT INCLUDED
+  TLS certificates/private keys: NOT INCLUDED
+  Git metadata: NOT INCLUDED
+  Build products/object files: NOT INCLUDED
+  Old hard-coded deployment IP: REMOVED
+
+Not executed in this environment:
+  Real MariaDB migration/integration test
+  Production TLS certificate handshake
+  Multi-browser/multi-device end-to-end deployment
+  Live firewall/reverse-proxy validation
+  External cryptographic or penetration audit
+
+The absence of those integration checks is a deployment limitation and not
+represented as completed testing.

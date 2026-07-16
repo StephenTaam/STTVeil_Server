@@ -1,292 +1,125 @@
-# STTVeil 服务端
+# STTVeil Server 0.9.0
 
-STTVeil Server 是 STTVeil项目 的 C++ 后端。可以编译后快速部署STTVeil的服务器，实现端对端加密通信。
+STTVeil 的 C++17 加密聊天服务端，固定使用 STTNet 0.7.0。0.9.0 是一次安全架构和产品完整性升级，重点覆盖设备会话、一次性登录证明、敏感操作重认证、群组权限、精确文件授权、数据库最小权限和安全审计。
 
+## 主要能力
 
-## 技术栈
+- 注册与一次性 HMAC-SHA256 登录证明，挑战绑定用户名、设备 ID 和随机数。
+- 修改密码与永久注销使用单次、限时、用途绑定的重认证证明。
+- 多设备登记、设备列表、单设备撤销、撤销其他设备和恢复 Token 轮换。
+- 好友申请、接受、拒绝、删除、拉黑与解除拉黑。
+- 私聊和群聊可靠消息：幂等 ID、服务端时间戳、历史游标和持久化已读。
+- 真正的群邀请接受/拒绝、群主转让、解散、管理员、公告和禁言。
+- 端到端加密回复/引用；引用摘要仍在密文内。
+- 加密分片上传、块哈希、重试、配额、空间统计和主动删除。
+- 文件下载使用精确授权表，不再依赖“知道 URL”或模糊搜索消息 JSON。
+- 安全事件、设备活动、群管理和文件操作审计。
+- `/healthz` 和实际检查数据库的 `/readyz`。
+- 启动只验证数据库结构，不执行运行时 DDL。
 
-- C++17
-- STTNet (https://sttnet.pages.dev)
-- MariaDB/MySQL
-- JsonCpp
-- OpenSSL
+完整清单见 `STTVeil_Release_Notes_v0.9.0.zh-CN.md`，安全边界见 `STTVeil_Security_Architecture_v0.9.0.zh-CN.md`。
 
-## 目录结构
+## 目录
 
-- `server.cpp`：主后端实现
-- `makefile`：编译脚本
-- `config/database.conf`：数据库运行配置
-- `config/service.conf`：HTTP/WebSocket 运行配置
-- `STTChat_Resources`：服务运行资源
-- `README.md`、`README.zh-CN.md`
+```text
+include/sttveil/       配置、协议、安全、状态和上传模块头文件
+src/                   核心模块实现
+third_party/STTNet/    固定 STTNet 0.7.0
+third_party/jsoncpp/   项目使用的 JsonCpp 兼容层
+migrations/            全量建库及版本升级 SQL
+config/*.example.conf  无秘密配置模板
+tests/                 单元、静态安全与 STTNet 回归测试
+server.cpp             HTTP/WS 业务路由
+```
 
-## 依赖安装（Linux）
+`server.cpp` 仍然较大，这是当前最明显的工程债务；核心安全、状态、配置、协议和上传能力已经拆出。后续应继续把账户、好友、群组、消息和文件路由分模块，降低增量编译和审计成本。
 
-说明：下列命令安装编译依赖。`STTNet` 需要你按自己的路径单独准备。
+## 依赖
 
-### Ubuntu / Debian
+- CMake 3.16+
+- C++17 编译器
+- OpenSSL 1.1.1+，推荐 OpenSSL 3
+- Boost 1.75+
+- MariaDB Connector/C（`pkg-config` 名称为 `libmariadb`）
+- MariaDB 10.2+ 或 MySQL 5.7+
+- pthread、dl（Linux）
+
+Ubuntu / Debian：
 
 ```bash
 sudo apt update
-sudo apt install -y g++ make pkg-config libssl-dev libjsoncpp-dev libmariadb-dev
+sudo apt install -y build-essential cmake pkg-config libssl-dev libboost-all-dev libmariadb-dev
 ```
 
-### CentOS 7 / RHEL 7
+CentOS 7 默认 GCC、CMake 和 Boost 通常过旧，需要安装较新工具链后再构建。
+
+## 数据库
+
+全新安装：
 
 ```bash
-sudo yum install -y gcc-c++ make openssl-devel jsoncpp-devel mariadb-devel
+mysql -u root -p < migrations/000_full_schema_v0.9.0.sql
 ```
 
-### Fedora
+0.8.x 升级：
 
 ```bash
-sudo dnf install -y gcc-c++ make openssl-devel jsoncpp-devel mariadb-connector-c-devel
+mysql -u root -p < migrations/002_upgrade_to_v0.9.0.sql
 ```
 
-### Arch Linux
+最初旧版数据库需要先执行 `001_upgrade_to_v0.8.0.sql`，再执行 `002`。详细步骤见 `MIGRATION_GUIDE.zh-CN.md`。
+
+迁移后运行账号只需要：
+
+```text
+SELECT, INSERT, UPDATE, DELETE
+```
+
+服务不会自动建表或改字段；结构不完整时会拒绝启动。
+
+## 构建
 
 ```bash
-sudo pacman -S --needed base-devel openssl jsoncpp mariadb-libs
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DSTTVEIL_BUILD_TESTS=ON \
+  -DSTTVEIL_BUILD_STTNET_TESTS=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
 ```
 
-### openSUSE
+运行：
 
 ```bash
-sudo zypper install -y gcc-c++ make libopenssl-devel jsoncpp-devel libmariadb-devel
+cp config/database.example.conf config/database.conf
+cp config/service.example.conf config/service.conf
+chmod 600 config/database.conf config/service.conf
+./build/sttveil_server
 ```
 
-## 编译与运行
+HTTP 与 WebSocket 都应只通过有效 TLS 对外提供。CORS 必须固定为客户端实际 HTTPS 源，不要使用 `*`。
 
-```bash
-make clean
-make server
-./server
-```
+## 密码学与安全边界
 
-## 数据库初始化（全量建表 SQL）
+客户端消息协议使用 P-256 ECDH、HKDF-SHA256、AES-256-GCM 和上下文 AAD，并提供 TOFU 安全码核验。服务端验证密钥材料长度和真实 P-256 SPKI 结构。
 
-```sql
-CREATE DATABASE IF NOT EXISTS im_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE im_db;
+这仍然不是 Signal Double Ratchet 或 MLS：
 
-CREATE TABLE IF NOT EXISTS t_user (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  username VARCHAR(64) NOT NULL,
-  password_kdf VARCHAR(32) NOT NULL,
-  password_iterations INT NOT NULL,
-  password_salt VARCHAR(64) NOT NULL,
-  password_hash VARCHAR(64) NOT NULL,
-  pubkey_alg VARCHAR(16) NOT NULL,
-  pubkey_curve VARCHAR(16) NOT NULL,
-  pubkey_spki TEXT NOT NULL,
-  prikey_kdf VARCHAR(32) NOT NULL,
-  prikey_iterations INT NOT NULL,
-  prikey_salt VARCHAR(64) NOT NULL,
-  prikey_cipher VARCHAR(32) NOT NULL,
-  prikey_iv VARCHAR(32) NOT NULL,
-  prikey_ciphertext MEDIUMTEXT NOT NULL,
-  avatar_url VARCHAR(255) DEFAULT '/resources/avatars/default.png',
-  PRIMARY KEY (id),
-  UNIQUE KEY uk_t_user_username (username)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+- 没有逐消息前向保密和入侵后恢复；
+- Web 客户端由服务器下发时，服务器失陷仍可下发恶意 JavaScript；
+- 登录协议降低重放风险，但不是 PAKE，数据库 verifier 泄露后仍可能被离线猜测；
+- 不能隐藏 IP、通信关系、连接时间或流量大小。
 
-CREATE TABLE IF NOT EXISTS t_friend (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  user_id BIGINT UNSIGNED NOT NULL,
-  peer_id BIGINT UNSIGNED NOT NULL,
-  status ENUM('pending_out','pending_in','accepted','blocked','none') NOT NULL DEFAULT 'none',
-  blocked_by BIGINT UNSIGNED DEFAULT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id),
-  KEY idx_t_friend_user_id (user_id),
-  KEY idx_t_friend_peer_id (peer_id),
-  UNIQUE KEY uk_t_friend_pair (user_id, peer_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+高风险使用应采用独立签名客户端、成熟 Signal/MLS 实现、外部安全审计和设备安全码核验。
 
-CREATE TABLE IF NOT EXISTS t_message (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  from_id BIGINT UNSIGNED NOT NULL,
-  to_id BIGINT UNSIGNED NOT NULL,
-  kind ENUM('text','image','file') DEFAULT 'text',
-  iv VARCHAR(64) DEFAULT NULL,
-  ciphertext MEDIUMTEXT DEFAULT NULL,
-  mime VARCHAR(255) DEFAULT NULL,
-  name VARCHAR(255) DEFAULT NULL,
-  size BIGINT UNSIGNED DEFAULT NULL,
-  file_url VARCHAR(1024) DEFAULT NULL,
-  payload_json LONGTEXT DEFAULT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  ts BIGINT UNSIGNED NOT NULL,
-  PRIMARY KEY (id),
-  KEY idx_t_message_from_id (from_id),
-  KEY idx_t_message_to_ts (to_id, ts),
-  KEY idx_t_message_from_to_ts (from_id, to_id, ts)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+## 已验证
 
-CREATE TABLE IF NOT EXISTS t_group (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  name VARCHAR(128) NOT NULL,
-  owner_id BIGINT UNSIGNED NOT NULL,
-  key_epoch BIGINT UNSIGNED NOT NULL DEFAULT 1,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id),
-  KEY idx_t_group_owner_id (owner_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+- 干净 Release 构建与 11 项测试。
+- ASan/UBSan 构建与 11 项测试。
+- 客户端 JavaScript 语法、静态安全和 WebCrypto 协议测试。
 
-CREATE TABLE IF NOT EXISTS t_group_member (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  group_id BIGINT UNSIGNED NOT NULL,
-  user_id BIGINT UNSIGNED NOT NULL,
-  role ENUM('owner','member') NOT NULL DEFAULT 'member',
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id),
-  KEY idx_t_group_member_group_id (group_id),
-  KEY idx_t_group_member_user_id (user_id),
-  UNIQUE KEY uk_t_group_member_group_user (group_id, user_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS t_group_message (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  group_id BIGINT UNSIGNED NOT NULL,
-  from_id BIGINT UNSIGNED NOT NULL,
-  payload_json LONGTEXT NOT NULL,
-  ts BIGINT UNSIGNED NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id),
-  KEY idx_t_group_message_group_ts (group_id, ts),
-  KEY idx_t_group_message_from_id (from_id),
-  CONSTRAINT chk_group_payload_json_valid CHECK (JSON_VALID(payload_json))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-```
-
-## 配置说明
-
-服务会读取：
-
-- `./config/database.conf`（本地私密，建议不入库）
-- `./config/service.conf`（本地私密，建议不入库）
-
-建议先复制示例文件：
-
-- `config/database.example.conf` -> `config/database.conf`
-- `config/service.example.conf` -> `config/service.conf`
-
-如果配置文件不存在，则只使用非敏感默认值；数据库密码/TLS/跨域地址必须在配置文件里显式设置。
-
-### `config/database.conf`
-
-```ini
-db.host=127.0.0.1
-db.port=3306
-db.database=im_db
-db.user=im
-db.password=CHANGE_ME
-db.charset=utf8mb4
-```
-
-### `config/database.conf` 参数说明
-
-- `db.host`：数据库主机地址（IP 或域名）。
-- `db.port`：数据库端口（常见为 `3306`）。
-- `db.database`：数据库名称（例如 `im_db`）。
-- `db.user`：数据库用户名。
-- `db.password`：数据库密码。
-- `db.charset`：数据库连接字符集，建议 `utf8mb4`（支持中文和 emoji）。
-
-### `config/service.conf`（当前项目默认值）
-
-```ini
-# HTTP
-http.max_fd=100000
-http.buffer_size_kb=5120
-http.finish_queue_cap=65536
-http.security_open=true
-http.connection_num_limit=10
-http.connection_secs=1
-http.connection_times=3
-http.request_secs=1
-http.request_times=20
-http.check_frequency=30
-http.connection_timeout=30
-http.listen_port=8080
-http.listen_threads=2
-http.cors_allow_origin=https://your-frontend.example.com
-http.tls_cert=/path/to/http-cert.pem
-http.tls_key=/path/to/http-key.pem
-http.tls_password=
-http.tls_ca=/path/to/ca-bundle.pem
-
-# WebSocket
-ws.max_fd=50000
-ws.buffer_size_kb=256
-ws.finish_queue_cap=65536
-ws.security_open=true
-ws.connection_num_limit=20
-ws.connection_secs=5
-ws.connection_times=30
-ws.request_secs=1
-ws.request_times=10
-ws.check_frequency=60
-ws.connection_timeout=600
-ws.listen_port=5050
-ws.listen_threads=2
-ws.tls_cert=/path/to/ws-cert.pem
-ws.tls_key=/path/to/ws-key.pem
-ws.tls_password=
-ws.tls_ca=/path/to/ca-bundle.pem
-```
-
-### `config/service.conf` 参数说明
-
-#### HTTP 参数
-
-- `http.max_fd`：HTTP 服务最大并发连接上限（FD 数）。
-- `http.buffer_size_kb`：单连接接收缓冲大小上限（KB）。
-- `http.finish_queue_cap`：Worker 完成队列容量，建议设置为 2 的幂。
-- `http.security_open`：是否开启安全模块（限速、防刷、连接控制）。
-- `http.connection_num_limit`：同一 IP 可建立的最大连接数。
-- `http.connection_secs`：连接速率统计窗口（秒）。
-- `http.connection_times`：在连接窗口内允许的最大连接次数。
-- `http.request_secs`：请求速率统计窗口（秒）。
-- `http.request_times`：在请求窗口内允许的最大请求次数。
-- `http.check_frequency`：僵尸连接检查周期（秒），`-1` 表示关闭检查。
-- `http.connection_timeout`：连接空闲超时时间（秒），`-1` 表示不超时。
-- `http.listen_port`：HTTP 监听端口。
-- `http.listen_threads`：HTTP 监听线程数。
-- `http.cors_allow_origin`：允许跨域的前端地址（如 `https://your-frontend.example.com`）。
-- `http.tls_cert`：TLS 证书路径（PEM）。
-- `http.tls_key`：TLS 私钥路径。
-- `http.tls_password`：TLS 私钥密码（无密码可留空）。
-- `http.tls_ca`：CA 证书链路径（按部署需要配置）。
-
-#### WebSocket 参数
-
-- `ws.max_fd`：WebSocket 服务最大并发连接上限（FD 数）。
-- `ws.buffer_size_kb`：单连接接收缓冲大小上限（KB）。
-- `ws.finish_queue_cap`：Worker 完成队列容量，建议设置为 2 的幂。
-- `ws.security_open`：是否开启安全模块（限速、防刷、连接控制）。
-- `ws.connection_num_limit`：同一 IP 可建立的最大连接数。
-- `ws.connection_secs`：连接速率统计窗口（秒）。
-- `ws.connection_times`：在连接窗口内允许的最大连接次数。
-- `ws.request_secs`：请求速率统计窗口（秒）。
-- `ws.request_times`：在请求窗口内允许的最大请求次数。
-- `ws.check_frequency`：僵尸连接检查周期（秒），`-1` 表示关闭检查。
-- `ws.connection_timeout`：连接空闲超时时间（秒），`-1` 表示不超时。
-- `ws.listen_port`：WebSocket 监听端口。
-- `ws.listen_threads`：WebSocket 监听线程数。
-- `ws.tls_cert`：WebSocket 服务 TLS 证书路径（PEM）。
-- `ws.tls_key`：WebSocket 服务 TLS 私钥路径。
-- `ws.tls_password`：WebSocket TLS 私钥密码（无密码可留空）。
-- `ws.tls_ca`：WebSocket TLS CA 证书链路径（按部署需要配置）。
-
-
-## 安全说明
-
-- 私聊消息在客户端加密后再传输。
-- 群聊使用加密负载与成员级密钥封装。
-- 群成员变更会触发密钥版本刷新和客户端同步。
-
+当前环境没有真实 MariaDB、正式 TLS 证书和多浏览器部署，因此数据库迁移、真实网络、证书和跨设备端到端流程仍需在部署环境验收。
 
 ## 许可证
 
-开源前请补充 `LICENSE` 文件。
+见 `LICENSE`，第三方依赖保留各自许可证。

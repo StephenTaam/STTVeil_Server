@@ -1,17 +1,26 @@
-CXX := g++
-CXXFLAGS := -g -O0 -Wall -Wextra -std=c++17
-STTNET_SRC := /home/stephen/STTNet/src/sttnet.cpp
+BUILD_DIR ?= build
+CMAKE ?= cmake
 
-SERVER_LDFLAGS := -L/home/stephen
-SERVER_LDLIBS := -lmysqlclient -ljsoncpp -lssl -lcrypto -lpthread -ldl
+.PHONY: all configure test clean release sanitize
 
-MAIN_LDLIBS := -ljsoncpp -lssl -lcrypto -lpthread
+all: configure
+	$(CMAKE) --build $(BUILD_DIR) --parallel
 
-all: server
+configure:
+	$(CMAKE) -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Debug -DSTTVEIL_BUILD_TESTS=ON
 
-server: server.cpp $(STTNET_SRC)
-	$(CXX) $(CXXFLAGS) -o $@ server.cpp $(STTNET_SRC) $(SERVER_LDFLAGS) $(SERVER_LDLIBS)
+test: all
+	ctest --test-dir $(BUILD_DIR) --output-on-failure
+
+release:
+	$(CMAKE) -S . -B $(BUILD_DIR)-release -DCMAKE_BUILD_TYPE=Release -DSTTVEIL_BUILD_TESTS=ON
+	$(CMAKE) --build $(BUILD_DIR)-release --parallel
+	ctest --test-dir $(BUILD_DIR)-release --output-on-failure
+
+sanitize:
+	$(CMAKE) -S . -B $(BUILD_DIR)-sanitize -DCMAKE_BUILD_TYPE=Debug -DSTTVEIL_BUILD_TESTS=ON -DSTTVEIL_BUILD_STTNET_TESTS=OFF -DSTTVEIL_ENABLE_SANITIZERS=ON
+	$(CMAKE) --build $(BUILD_DIR)-sanitize --parallel
+	ctest --test-dir $(BUILD_DIR)-sanitize --output-on-failure
 
 clean:
-	rm -f server
-
+	rm -rf $(BUILD_DIR) $(BUILD_DIR)-release $(BUILD_DIR)-sanitize
